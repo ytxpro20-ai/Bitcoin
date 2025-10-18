@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ad Reward System — 10055440</title>
+
+  <!-- SDK (user already referenced this zone id) -->
+  <script src="//libtl.com/sdk.js" data-zone="10055440" data-sdk="show_10055440"></script>
+
+  <style>
+    body{font-family:Arial, sans-serif;background:#0f1724;color:#e6eef8;padding:18px}
+    .card{background:#0b1220;padding:16px;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.6);max-width:920px;margin:12px auto}
+    h1{margin:0 0 12px;font-size:22px}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    button{padding:10px 14px;border-radius:8px;border:0;cursor:pointer;background:#2563eb;color:white}
+    .muted{color:#9fb0d8;font-size:13px}
+    input,select{padding:8px;border-radius:6px;border:1px solid #223; background:#071028;color:#e6eef8}
+    .balance{font-weight:700;color:#ffd54a}
+    .small{font-size:13px;color:#bcd3f3}
+    .danger{color:#ff6b6b}
+    .success{color:#7ee787}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .note{font-size:13px;color:#9fb0d8;margin-top:8px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Watch ads — Reward system (zone: 10055440)</h1>
+    <div class="row">
+      <div style="flex:1 1 340px">
+        <div class="muted">Login / Signup (simple client-side)</div>
+        <div style="margin-top:8px" class="controls">
+          <input id="username" placeholder="username (use for referral id)" />
+          <button id="btnLogin">Login / Set</button>
+          <button id="btnLogout">Logout</button>
+        </div>
+        <div class="note">Referral link: <span id="myRef" class="small"></span></div>
+
+        <hr style="margin:12px 0;border:none;border-top:1px solid #123"/>
+
+        <div class="muted">Wallet</div>
+        <div style="margin-top:6px">
+          Balance: <span class="balance" id="balance">0</span> কয়েন
+          <div class="small">(Max wallet: <strong id="walletCap">100000</strong> কয়েন — 100000 = 10$)</div>
+        </div>
+
+        <div style="margin-top:10px">
+          <label class="small">Referral used?</label>
+          <div id="refUsedNote" class="small"></div>
+        </div>
+
+        <hr style="margin:12px 0;border:none;border-top:1px solid #123"/>
+
+        <div class="muted">Payout / Withdraw</div>
+        <div style="margin-top:8px" class="controls">
+          <select id="payoutMethod">
+            <option value="paypal">PayPal</option>
+            <option value="payeer">Payeer</option>
+            <option value="binance">Binance</option>
+            <option value="bkash">bKash</option>
+            <option value="nagad">Nagad</option>
+          </select>
+          <input id="payoutAccount" placeholder="Account / Wallet ID" />
+          <button id="btnRequestPayout">Request Payout</button>
+        </div>
+        <div id="payoutMsg" class="small"></div>
+      </div>
+
+      <div style="flex:1 1 420px">
+        <div class="muted">Ad Methods (প্রতিটি মেথডের দৈনিক লিমিট = ১১০০)</div>
+        <div style="margin-top:8px" class="controls">
+          <button id="btnInterstitial">Watch Rewarded Interstitial</button>
+          <div class="small">Count today: <span id="count_inter">0</span></div>
+        </div>
+
+        <div style="margin-top:10px" class="controls">
+          <button id="btnPopup">Watch Rewarded Popup</button>
+          <div class="small">Count today: <span id="count_popup">0</span></div>
+        </div>
+
+        <div class="note" style="margin-top:10px">
+          প্রতি এডে <strong>20</strong> কয়েন। রেফারেলে নতুন ইউজার এলে রেফারারকে <strong>100</strong> কয়েন। ওয়ালেট ক্যাপ <strong>100000</strong> কয়েন।
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /***** CONFIG *****/
+    const ZONE = '10055440';
+    const COINS_PER_AD = 20;
+    const REFERRAL_REWARD = 100;
+    const DAILY_LIMIT_PER_METHOD = 1100; // ১১০০ প্রতি মেথড প্রতিদিন
+    const WALLET_CAP = 100000; // ১০০০০০ কয়েন = 10$
+
+    /***** Storage keys *****/
+    const KEY_USER = 'ad_user';
+    const KEY_BALANCE = 'ad_balance';
+    const KEY_COUNTS = 'ad_counts_v1'; // will store { yyyy-mm-dd: {inter: n, pop: n } }
+    const KEY_REF_USED = 'ad_ref_used'; // mark if this client used a ref (so only credit once)
+    const KEY_REF_OWNER = 'ad_ref_owner'; // who referred this client (username)
+
+    /***** Helper functions *****/
+    function todayKey(){ const d=new Date(); return d.toISOString().slice(0,10); }
+    function readJSON(k,def){ try{ return JSON.parse(localStorage.getItem(k)) ?? def } catch(e){ return def } }
+    function writeJSON(k,v){ localStorage.setItem(k, JSON.stringify(v)) }
+
+    /***** Init UI elements *****/
+    const elUsername = document.getElementById('username');
+    const btnLogin = document.getElementById('btnLogin');
+    const btnLogout = document.getElementById('btnLogout');
+    const myRef = document.getElementById('myRef');
+    const balanceEl = document.getElementById('balance');
+    const walletCapEl = document.getElementById('walletCap');
+    const refUsedNote = document.getElementById('refUsedNote');
+    const cntInter = document.getElementById('count_inter');
+    const cntPopup = document.getElementById('count_popup');
+
+    // Buttons
+    const btnInterstitial = document.getElementById('btnInterstitial');
+    const btnPopup = document.getElementById('btnPopup');
+
+    const payoutMethod = document.getElementById('payoutMethod');
+    const payoutAccount = document.getElementById('payoutAccount');
+    const btnRequestPayout = document.getElementById('btnRequestPayout');
+    const payoutMsg = document.getElementById('payoutMsg');
+
+    walletCapEl.innerText = WALLET_CAP;
+
+    /***** Basic auth (client-side) *****/
+    function setUser(name){
+      if(!name) return;
+      localStorage.setItem(KEY_USER, name);
+      elUsername.value = name;
+      renderUser();
+    }
+    function logoutUser(){
+      localStorage.removeItem(KEY_USER);
+      renderUser();
+    }
+    function renderUser(){
+      const user = localStorage.getItem(KEY_USER);
+      if(user){
+        elUsername.value = user;
+        myRef.innerText = location.href.split('?')[0] + '?ref=' + encodeURIComponent(user);
+      } else {
+        elUsername.value = '';
+        myRef.innerText = 'Login to get your referral link';
+      }
+      renderBalance();
+      renderCounts();
+      renderRefNote();
+    }
+
+    /***** Balance handling *****/
+    function getBalance(){ return parseInt(localStorage.getItem(KEY_BALANCE) || '0', 10) }
+    function setBalance(v){ localStorage.setItem(KEY_BALANCE, String(Math.max(0, Math.min(WALLET_CAP, v)))); renderBalance(); }
+    function addCoins(n){
+      const cur = getBalance();
+      if(cur >= WALLET_CAP) return {ok:false, reason:'wallet_full'};
+      const newbal = Math.min(WALLET_CAP, cur + n);
+      setBalance(newbal);
+      return {ok:true, newbal};
+    }
+    function renderBalance(){ balanceEl.innerText = getBalance(); }
+
+    /***** Daily counts per method (only inter & pop) *****/
+    function getCounts(){
+      const all = readJSON(KEY_COUNTS, {});
+      const today = todayKey();
+      if(!all[today]) all[today] = {inter:0, pop:0};
+      return { store: all, today: all[today] };
+    }
+    function saveCounts(store){
+      writeJSON(KEY_COUNTS, store);
+      renderCounts();
+    }
+    function incrementCount(method){
+      // method in ['inter','pop']
+      const {store, today} = getCounts();
+      if(today[method] >= DAILY_LIMIT_PER_METHOD) return false;
+      today[method] += 1;
+      store[todayKey()] = today;
+      saveCounts(store);
+      return true;
+    }
+    function getCountFor(method){
+      return getCounts().today[method] || 0;
+    }
+    function renderCounts(){
+      cntInter.innerText = getCountFor('inter');
+      cntPopup.innerText = getCountFor('pop');
+    }
+
+    /***** Referral handling on initial load *****/
+    function checkReferralOnLanding(){
+      const params = new URLSearchParams(location.search);
+      const ref = params.get('ref');
+      if(ref){
+        if(!localStorage.getItem(KEY_REF_USED)){
+          localStorage.setItem(KEY_REF_USED, '1');
+          localStorage.setItem(KEY_REF_OWNER, ref);
+          // Demo-only: in production this should be handled server-side
+        }
+      }
+    }
+
+    function renderRefNote(){
+      if(localStorage.getItem(KEY_REF_USED)){
+        const owner = localStorage.getItem(KEY_REF_OWNER) || 'unknown';
+        refUsedNote.innerHTML = `You were referred by <strong>${owner}</strong>. (Ref credit should be granted to referrer server-side.)`;
+      } else {
+        refUsedNote.innerHTML = 'You have not used any referral link on this browser.';
+      }
+    }
+
+    /***** Awarding rewards (common wrapper) *****/
+    function tryAwardFor(method){
+      // method: 'inter'|'pop'
+      const cnt = getCountFor(method);
+      if(cnt >= DAILY_LIMIT_PER_METHOD){
+        alert('দৈনিক লিমিট পার হয়ে গেছে: ' + DAILY_LIMIT_PER_METHOD + ' (এই মেথডে)।');
+        return;
+      }
+      const ok = incrementCount(method);
+      if(!ok){
+        alert('Limit reached.');
+        return;
+      }
+
+      const res = addCoins(COINS_PER_AD);
+      if(!res.ok){
+        alert('আপনার ওয়ালেট পূর্ণ বা ক্যাপে পৌঁছেছে। পে-আউট করে দিন বের করুন।');
+        return;
+      }
+      alert(`আপনি ${COINS_PER_AD} কয়েন পেয়েছেন! নতুন ব্যালান্স: ${res.newbal}`);
+      console.log(`[reward] method=${method} coins=${COINS_PER_AD} newbal=${res.newbal}`);
+    }
+
+    /***** Wiring SDK ad calls *****/
+    btnInterstitial.addEventListener('click', () => {
+      if(typeof show_10055440 !== 'function'){
+        alert('Ad SDK not ready. নমুনার জন্য SDK লোড আছে কি না চেক করুন।');
+        return;
+      }
+      show_10055440().then(() => {
+        tryAwardFor('inter');
+      }).catch((e) => {
+        console.error('interstitial ad error', e);
+      });
+    });
+
+    btnPopup.addEventListener('click', () => {
+      if(typeof show_10055440 !== 'function'){
+        alert('Ad SDK not ready.');
+        return;
+      }
+      show_10055440('pop').then(() => {
+        tryAwardFor('pop');
+      }).catch(e => {
+        console.error('popup ad failed', e);
+      });
+    });
+
+    /***** Referral credit (simple simulation) *****/
+    function creditReferrerIfApplicable(onLoginUser){
+      const wasReferred = localStorage.getItem(KEY_REF_USED);
+      if(!wasReferred) return;
+      const owner = localStorage.getItem(KEY_REF_OWNER);
+      if(!owner) return;
+      if(owner === onLoginUser) return;
+      const pendingKey = 'ad_pending_ref_credits';
+      const map = readJSON(pendingKey, {});
+      map[owner] = (map[owner] || 0) + REFERRAL_REWARD;
+      writeJSON(pendingKey, map);
+      alert(`Referral detected: ${owner} deserves +${REFERRAL_REWARD} কয়েন (server-side)। (Demo: pending credit stored locally.)`);
+      console.log('pending ref credits:', map);
+      localStorage.removeItem(KEY_REF_USED); // prevent repeated credit
+    }
+
+    /***** Payout request (client-side demo) *****/
+    btnRequestPayout.addEventListener('click', () => {
+      const acct = payoutAccount.value.trim();
+      const method = payoutMethod.value;
+      const bal = getBalance();
+      if(!acct){ payoutMsg.innerText = 'অ্যাকাউন্ট/বিকল্প আইডি লিখুন'; return; }
+      if(bal < 1000){
+        payoutMsg.innerHTML = '<span class="danger">কমপক্ষে 1000 কয়েন থাকা উচিত পে-আউটের জন্য।</span>';
+        return;
+      }
+      const confirmMsg = `পে-আউট রিকোয়েস্ট: ${bal} কয়েন -> ${method} (${acct}). Simulation: ব্যালান্স 0 হবে।`;
+      if(confirm(confirmMsg)){
+        localStorage.setItem(KEY_BALANCE, '0');
+        renderBalance();
+        payoutMsg.innerHTML = '<span class="success">পে-আউট অনুরোধ জমা হয়েছে (ডেমো)। সার্ভারে যাচাই করে বাস্তব পেমেন্ট করা হবে।</span>';
+      }
+    });
+
+    /***** Login / logout handlers *****/
+    btnLogin.addEventListener('click', () => {
+      const name = elUsername.value.trim();
+      if(!name){ alert('User name দিন।'); return; }
+      setUser(name);
+      creditReferrerIfApplicable(name);
+      alert('আপনি লগইন হয়েছেন: ' + name);
+    });
+    btnLogout.addEventListener('click', () => {
+      logoutUser();
+      alert('লগআউট করা হয়েছে');
+    });
+
+    /***** On load actions *****/
+    (function initial(){
+      checkReferralOnLanding();
+      if(!localStorage.getItem(KEY_BALANCE)) localStorage.setItem(KEY_BALANCE, '0');
+      if(!localStorage.getItem(KEY_COUNTS)) writeJSON(KEY_COUNTS, {}); // empty
+      renderUser();
+    })();
+
+    // housekeeping: keep only last 7 days counts
+    (function housekeeping(){
+      const store = readJSON(KEY_COUNTS, {});
+      const kept = {};
+      const now = new Date();
+      for(let i=0;i<8;i++){
+        const d = new Date(now.getTime() - i*24*3600*1000);
+        const k = d.toISOString().slice(0,10);
+        if(store[k]) kept[k] = store[k];
+      }
+      writeJSON(KEY_COUNTS, kept);
+    })();
+  </script>
+</body>
+</html>
